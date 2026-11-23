@@ -53,7 +53,7 @@ if __name__ == "__main__":
         "--logit",
         action="store_true",
         default=False,
-        help="Fit the signs of the simplex code with the logistic loss; decoded by ltc.symbolic.util.chain_probs.",
+        help="Fit each simplex code coordinate, rescaled onto [0, 1], through a logit link with the logistic loss.",
     )
     args = parser.parse_args()
 
@@ -71,7 +71,6 @@ if __name__ == "__main__":
         balanced=args.balanced,
         logit=args.logit,
     )
-    sr_model.ltc_logit = args.logit
 
     sr_path = f"{out_prefix}.split_sr.pkl"
     with open(sr_path, "wb") as f:

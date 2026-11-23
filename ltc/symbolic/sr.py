@@ -1,7 +1,7 @@
 import argparse
 import pickle
 
-from ltc.symbolic.util import SimplexCode
+from ltc.symbolic.util import LOGIT_LOSS, SimplexCode
 
 import numpy as np
 import pandas as pd
@@ -41,7 +41,7 @@ def fit_sr(
     y = simplex_code.encode(yi)
 
     if logit:
-        y = np.sign(np.asarray(y)).astype(np.float32)
+        y = np.asarray(simplex_code.to_unit(y))
 
     if balanced:
         classes, counts = np.unique(yi, return_counts=True)
@@ -56,7 +56,7 @@ def fit_sr(
         binary_operators=["+", "*", "/", "-"],
         unary_operators=["exp"],
         constraints={"exp": 3},
-        **({"elementwise_loss": "LogitMarginLoss()"} if logit else {}),
+        **({"elementwise_loss": LOGIT_LOSS} if logit else {}),
         temp_equation_file=output_directory is None,
         turbo=False,
         output_directory=output_directory,
