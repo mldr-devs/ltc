@@ -47,6 +47,9 @@ def fit_sr(
         classes, counts = np.unique(yi, return_counts=True)
         class_weight = {c: len(yi) / (len(classes) * n) for c, n in zip(classes, counts)}
         weights = np.array([class_weight[c] for c in yi], dtype=np.float32)
+    if weights is not None and y.ndim == 2:
+        # PySR wants one weight per target entry; T > 2 codes have several columns.
+        weights = np.broadcast_to(np.asarray(weights)[:, None], y.shape)
 
     model = PySRRegressor(
         niterations=n_iterations,

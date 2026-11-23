@@ -19,10 +19,13 @@ from ltc.symbolic.util import SimplexCode
 
 
 def importance_subsample(df: pd.DataFrame, max_rows: int, seed: int = 0) -> tuple[pd.DataFrame, np.ndarray]:
-    """Keep each row with p_a = min(1, max_rows / (n_actions * count_a)); weight 1 / p_a."""
-    counts = df["action"].value_counts()
-    p = (max_rows / (len(counts) * counts)).clip(upper=1.0)
-    keep_p = df["action"].map(p).to_numpy()
+    """Water-fill ``max_rows`` over the actions (rare ones kept whole); weight 1 / keep probability."""
+    counts = df["action"].value_counts().sort_values()
+    quota, left = {}, max_rows
+    for i, (a, n) in enumerate(counts.items()):
+        quota[a] = min(n, left // (len(counts) - i))
+        left -= quota[a]
+    keep_p = df["action"].map({a: quota[a] / counts[a] for a in counts.index}).to_numpy()
     keep = np.random.default_rng(seed).random(len(df)) < keep_p
     return df[keep], (1.0 / keep_p[keep]).astype(np.float32)
 

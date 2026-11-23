@@ -130,6 +130,30 @@ $(OUT)/compare_forest_%/summary.csv: $(DATA_DIR)/%.pkl.lz4 $(OUT)/%.forestrun.pk
 	python -m ltc.symbolic.plots_compare_distilled --trained "$(DATA_DIR)/$*.pkl.lz4" --forester "$(OUT)/$*.forestrun.pkl.lz4" \
 		$(if $(wildcard $(OUT)/$*.srrun.pkl.lz4),--sr "$(OUT)/$*.srrun.pkl.lz4",) --output_dir "$(OUT)/compare_forest_$*"
 
+# DCF recovery: run with CFG_DIR=experiments/dcf_sr (configs with --n_drl 0). SR is fit to the raw
+# DCF actions, scored against the DCF rules, and replayed in place of DCF (--legacy_type sr).
+DCF_EVALS := $(addprefix $(OUT)/, $(addsuffix .dcf_sr.eval.md, $(EXPS)))
+
+.PHONY: dcf-sr
+.PRECIOUS: $(OUT)/%.dcf_sr.pkl $(OUT)/%.dcf_sr.eq.json $(OUT)/%.dcfsrrun.pkl.lz4
+
+dcf-sr: $(DCF_EVALS)
+
+$(OUT)/%.dcf_sr.pkl: $(OUT)/%.csv $(OUT)/%.split.json ltc/symbolic/dcf_distill.py ltc/symbolic/sr.py
+	python -m ltc.symbolic.dcf_distill --file "$(OUT)/$*.csv" --split "$(OUT)/$*.split.json" \
+		--pysr_output_dir $(OUT)/output_dcf_$* --n_iterations $(SR_ITERATIONS) --n_populations $(SR_POPULATIONS)
+
+$(OUT)/%.dcf_sr.eq.json: $(OUT)/%.dcf_sr.pkl ltc/symbolic/dcf_compare.py
+	python -m ltc.symbolic.dcf_compare --file "$(OUT)/$*.csv" --sr_pkl "$<"
+
+$(OUT)/%.dcfsrrun.pkl.lz4: $(OUT)/%.dcf_sr.pkl $(OUT)/%.dcf_sr.eq.json | $(RUN_DIR)
+	$(call run_ltc,$*,dcfsrrun,--legacy_type sr --sr_pkl $(abspath $(OUT))/$*.dcf_sr.pkl)
+	$(call check_replay)
+
+$(OUT)/%.dcf_sr.eval.md: $(DATA_DIR)/%.pkl.lz4 $(OUT)/%.dcfsrrun.pkl.lz4 $(OUT)/%.dcf_sr.eq.json
+	python -m ltc.symbolic.dcf_compare --file "$(OUT)/$*.csv" --sr_pkl "$(OUT)/$*.dcf_sr.pkl" \
+		--dcf_history "$(DATA_DIR)/$*.pkl.lz4" --sr_history "$(OUT)/$*.dcfsrrun.pkl.lz4"
+
 clean:
 	rm -rf $(OUT)
 
