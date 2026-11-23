@@ -15,6 +15,7 @@ def fit_sr(
     n_populations: int = 10,
     output_directory: str | None = None,
     balanced: bool = False,
+    weights: np.ndarray | None = None,
 ) -> PySRRegressor:
     """Fit one symbolic expression against the simplex-coded action.
 
@@ -30,6 +31,9 @@ def fit_sr(
     sharing a persistence of 1.0 collide forever.
 
     Turn it on only when the argmax is the product and the probabilities are not.
+
+    ``weights`` are per-row importance weights (e.g. inverse subsampling
+    probabilities); unlike ``balanced`` they keep the conditional mean.
     """
     exclude_cols = {"agent", "action"}
     feat_cols = [c for c in df_ag.columns if c not in exclude_cols]
@@ -43,8 +47,6 @@ def fit_sr(
         classes, counts = np.unique(yi, return_counts=True)
         class_weight = {c: len(yi) / (len(classes) * n) for c, n in zip(classes, counts)}
         weights = np.array([class_weight[c] for c in yi], dtype=np.float32)
-    else:
-        weights = None
 
     model = PySRRegressor(
         niterations=n_iterations,

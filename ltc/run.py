@@ -582,7 +582,7 @@ if __name__ == '__main__':
     parser.add_argument('--station_change_start_step', type=int, help='Global step when periodic station changes start. Defaults to interval.')
     parser.add_argument('--station_change_stop_step', type=int, help='Global step when periodic station changes stop.')
     parser.add_argument('--traffic_type', type=str, default='saturated', choices=['custom', 'saturated'] + sorted(TRAFFIC_LEVELS), help="Traffic model.")
-    parser.add_argument('--legacy_type', type=str, default='dcf', choices=['dcf'], help='Agent run by the stations not covered by --n_drl.')
+    parser.add_argument('--legacy_type', type=str, default='dcf', choices=['dcf', 'sr'], help='Agent run by the stations not covered by --n_drl; sr replays a symbolic model of the raw TX/CS/IDLE actions (--sr_pkl).')
     parser.add_argument('--stations_density', type=float, default=1.0, help='Probability that two stations hear each other (hidden stations below 1).')
     parser.add_argument('--phy_error_prob', type=float, default=0.0, help='Probability that a transmitted subframe is lost to a channel error.')
     parser.add_argument('--agent_type', type=str, default='ddqn', choices=['ddqn', 'sr-jax', 'forester'], help='Agent run by the stations covered by --n_drl.')
@@ -597,8 +597,8 @@ if __name__ == '__main__':
     
     if args.policy_temperature <= 0:
         parser.error('--policy_temperature must be positive.')
-    if args.agent_type == 'sr-jax' and args.sr_pkl is None:
-        parser.error('--sr_pkl is required when --agent_type is sr-jax.')
+    if (args.agent_type == 'sr-jax' or args.legacy_type == 'sr') and args.sr_pkl is None:
+        parser.error('--sr_pkl is required when --agent_type is sr-jax or --legacy_type is sr.')
     if args.agent_type == 'forester' and args.forest_pkl is None:
         parser.error('--forest_pkl is required when --agent_type is forester.')
 
@@ -683,6 +683,13 @@ if __name__ == '__main__':
 
     if args.legacy_type == 'dcf':
         legacy = DCF()
+    elif args.legacy_type == 'sr':
+        with open(args.sr_pkl, 'rb') as f:
+            sr_model = pickle.load(f)
+        legacy = SRJaxAgent(
+            sr_model, complexity_cap=_sr_eq(args), n_actions=len(Actions), n_features=args.window_size * OBS_SIZE,
+            stochastic=args.stochastic_policy, temperature=args.policy_temperature,
+        )
     else:
         raise ValueError(f'Unknown legacy type: {args.legacy_type}')
     legacy_step = jax.vmap(partial(agent_step, legacy))

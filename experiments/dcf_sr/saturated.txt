@@ -1,0 +1,9 @@
+# DCF-only run (--n_drl 0) for the SR recovery experiment. One long epoch: history2csv
+# reads the observations of the last epoch only, and DCF has nothing to warm up.
+--traffic_type saturated
+--n 10
+--n_drl 0
+--seed 42
+--n_epochs 1
+--n_steps 50000
+--window_size 10
