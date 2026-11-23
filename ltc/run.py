@@ -362,6 +362,13 @@ def build_traffic(traffic_type, f3dB, loc, scale, n_stations, tx_slots):
     return cox_traffic(initial_state=InitialStateConf.ZERO, **params)
 
 
+class _ConfigParser(argparse.ArgumentParser):
+    """@file arguments, one flag per line with '#' comments."""
+
+    def convert_arg_line_to_args(self, line):
+        return line.split('#', 1)[0].split()
+
+
 def rl_step(drl_step, legacy_step, traffic_step, n, n_drl, visibility_matrix, config=RLStepConfig()):
     def rl_step_fn(c, step):
         active = schedule_active_stations(c.active, step, config.schedule)
@@ -559,7 +566,7 @@ def rl_step(drl_step, legacy_step, traffic_step, n, n_drl, visibility_matrix, co
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description="Run the RL network simulation with configurable parameters.")
+    parser = _ConfigParser(description="Run the RL network simulation with configurable parameters.", fromfile_prefix_chars='@')
     parser.add_argument('--n', type=int, default=5, help='Initial number of agents in the simulation.')
     parser.add_argument('--n_drl', type=int, help='Number of stations running the learning agent. Defaults to all of them.')
     parser.add_argument('--n_final', type=int, help='Final number of agents in the simulation.')
