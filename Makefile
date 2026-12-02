@@ -38,6 +38,10 @@ CSV_EPOCHS ?= 10
 SR_ITERATIONS    ?= 400
 SR_POPULATIONS   ?= 30
 SR_BALANCED      ?=
+# Selection drops front equations whose replay Jain index is below this (0 = off).
+SR_MIN_FAIRNESS  ?= 0.8
+# The fit drops train stations transmitting more than this times the median station (0 = off).
+SR_MAX_TX_RATIO  ?= 10
 
 export XLA_PYTHON_CLIENT_PREALLOCATE ?= false
 
@@ -91,12 +95,13 @@ $(OUT)/%.split.json: $(OUT)/%.csv ltc/symbolic/split.py | $(OUT)
 $(OUT)/%.split_sr.pkl: $(OUT)/%.csv $(OUT)/%.split.json ltc/symbolic/sr_split.py ltc/symbolic/sr.py
 	for i in 1 2 3; do python -m ltc.symbolic.sr_split --file "$(OUT)/$*.csv" --split "$(OUT)/$*.split.json" \
 		--output "$(OUT)/$*" --pysr_output_dir $(OUT)/output_split \
-		--n_iterations $(SR_ITERATIONS) --n_populations $(SR_POPULATIONS) --logit $(SR_BALANCED) && break; [ $$i = 3 ] && exit 1; done
+		--n_iterations $(SR_ITERATIONS) --n_populations $(SR_POPULATIONS) --logit $(SR_BALANCED) \
+		--max_tx_ratio $(SR_MAX_TX_RATIO) && break; [ $$i = 3 ] && exit 1; done
 
 $(OUT)/%.split_sr.eq.json: $(OUT)/%.split_sr.pkl $(CFG_DIR)/%.txt ltc/symbolic/sr_select.py
 ifeq ($(strip $(SR_EQ)),)
 	for i in 1 2 3; do python -m ltc.symbolic.sr_select --sr_pkl "$(OUT)/$*.split_sr.pkl" --cfg "$(CFG_DIR)/$*.txt" \
-		--output "$@" --n_epochs $(SELECT_EPOCHS) --n_steps $(SELECT_STEPS) \
+		--output "$@" --n_epochs $(SELECT_EPOCHS) --n_steps $(SELECT_STEPS) --min_fairness $(SR_MIN_FAIRNESS) \
 		--replay_flags="$(REPLAY_FLAGS) $(RUN_FLAGS)" --work_dir "$(RUN_DIR)/sr_select.$*" && break; [ $$i = 3 ] && exit 1; done
 else
 	@echo "SR_EQ=$(SR_EQ) pins the complexity cap; skipping the front replay."

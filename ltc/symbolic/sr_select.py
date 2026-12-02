@@ -24,7 +24,9 @@ is the difference between 0.0 and full throughput, so the loss cannot rank these
 So rank them by what they are for. Every candidate is replayed through
 ``ltc.run`` under the experiment's own traffic and topology flags, and the one
 with the highest steady-state throughput wins, ties going to the simpler
-expression. The choice lands in ``<prefix>.split_sr.eq.json``, which ``ltc.run``
+expression. Candidates below a Jain floor (--min_fairness) can be dropped first,
+since throughput alone rewards a policy that lets one station monopolize the
+channel. The choice lands in ``<prefix>.split_sr.eq.json``, which ``ltc.run``
 reads back.
 
 This makes the selection on-policy: the symbolic model is chosen by how it
@@ -131,6 +133,14 @@ if __name__ == "__main__":
                              "run-to-run spread: over five seeds, complexity 3 and "
                              "complexity 28 both averaged 0.0700 with a 10% standard "
                              "deviation, so a single replay cannot rank them.")
+    parser.add_argument("--min_fairness", type=float, default=0.0,
+                        help="Drop candidates whose replay Jain index is below this before "
+                             "ranking by throughput (0 = off). Throughput alone rewards a "
+                             "monopoly: on saturated N=5 (V1->V2 branch) the top candidate let "
+                             "one station hold the channel (throughput 1.0, Jain 0.2) while a "
+                             "fair one reached 0.77 at Jain 0.98. A monopoly scores about 1/N. "
+                             "When no candidate passes, all of them are ranked as before and a "
+                             "warning is printed.")
     parser.add_argument("--work_dir", type=str, default=None,
                         help="Scratch directory for the candidate replays. Defaults to "
                              "out/runs/sr_select.<model>, and must stay inside the "
@@ -186,8 +196,13 @@ if __name__ == "__main__":
     # on throughput alone picks the top of the noise: one replay has a ~10% spread,
     # so it chose complexity 28 over complexity 3 for a 1.7% gap that vanished over
     # five seeds.
-    top = max(c["throughput"] for c in candidates)
-    tied = [c for c in candidates if c["throughput"] >= top * (1 - args.tolerance)]
+    fair = [c for c in candidates if c["fairness"] >= args.min_fairness]
+    if not fair:
+        print(f"WARNING: no candidate reaches fairness {args.min_fairness}; "
+              f"ranking all {len(candidates)} by throughput alone.")
+    pool = fair or candidates
+    top = max(c["throughput"] for c in pool)
+    tied = [c for c in pool if c["throughput"] >= top * (1 - args.tolerance)]
     best = min(tied, key=lambda c: (c["complexity"], -c["throughput"]))
     picks = sr_model.get_best()
     pysr_pick = max(int(r["complexity"]) for r in (picks if isinstance(picks, list) else [picks]))
@@ -197,7 +212,8 @@ if __name__ == "__main__":
         json.dump({"index": best["index"], "throughput": best["throughput"],
                    "fairness": best["fairness"], "equation": best["equation"],
                    "complexity": best["complexity"], "pysr_pick": pysr_pick,
-                   "tolerance": args.tolerance, "tied": [c["index"] for c in tied],
+                   "tolerance": args.tolerance, "min_fairness": args.min_fairness,
+                   "fair_filter_applied": bool(fair), "tied": [c["index"] for c in tied],
                    "candidates": candidates}, f, indent=2)
 
     print(f"\nSelected eq {best['index']} (complexity {best['complexity']}, "

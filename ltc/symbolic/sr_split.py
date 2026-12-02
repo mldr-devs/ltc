@@ -55,11 +55,34 @@ if __name__ == "__main__":
         default=False,
         help="Fit each simplex code coordinate, rescaled onto [0, 1], through a logit link with the logistic loss.",
     )
+    parser.add_argument(
+        "--max_tx_ratio",
+        type=float,
+        default=0.0,
+        help="Drop train agents whose TX share exceeds this multiple of the median train "
+        "agent's before fitting (0 = keep all). Every DDQN station has its own network and a "
+        "few of them can learn a degenerate always-transmit policy: on low N=15 (V1->V2 "
+        "branch) two of the seven train stations transmitted in 69-95%% of their decisions, "
+        "the rest in about 0.1%%, and those two supplied 95%% of the TX labels. One shared "
+        "formula fit to that pool hands the outliers' rate to every station. A TX is any "
+        "action below MAX_MACRO_DURATION (txcs_duration_set).",
+    )
     args = parser.parse_args()
 
     df = pd.read_csv(args.file)
     out_prefix = args.output or args.file.removesuffix(".csv")
     df_train = train_frame(df, args.split or f"{out_prefix}.split.json")
+    if args.max_tx_ratio > 0:
+        tx_share = df_train.groupby("agent")["action"].apply(lambda a: (a < MAX_MACRO_DURATION).mean())
+        limit = args.max_tx_ratio * tx_share.median()
+        # A zero median (most stations never TX in the window, e.g. low load at N=35) makes
+        # the limit 0 and would drop every station that transmits at all: skip the filter.
+        outliers = tx_share[tx_share > limit] if limit > 0 else tx_share.iloc[:0]
+        if len(outliers):
+            print(f"Dropping {len(outliers)} train agent(s) with TX share above "
+                  f"{limit:.4g} ({args.max_tx_ratio:g}x the median {tx_share.median():.4g}): "
+                  + ", ".join(f"{a} ({v:.3g})" for a, v in outliers.items()))
+            df_train = df_train[~df_train["agent"].isin(outliers.index)]
 
     print("Fitting symbolic regression on the train half...")
     sr_model = fit_sr(
