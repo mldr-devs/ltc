@@ -1,0 +1,15 @@
+services:
+  ltc:
+    build: .
+    image: ltc
+    volumes:
+      - .:/workspace
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    stdin_open: true
+    tty: true
