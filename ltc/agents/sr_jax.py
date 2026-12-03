@@ -7,7 +7,7 @@ import numpy as np
 from chex import dataclass, PRNGKey, Array
 from reinforced_lib.agents import BaseAgent, AgentState
 
-from ltc.symbolic.util import SimplexCode
+from ltc.symbolic.util import LOGIT_LOSS, SimplexCode
 
 
 def fronts(sr_model) -> list:
@@ -58,6 +58,7 @@ class SRJaxAgent(BaseAgent):
         self.update = jax.jit(self.update)
         self.sample = jax.jit(partial(
             self.sample, callables=callables, simplex=simplex, stochastic=stochastic, temperature=temperature,
+            logit=sr_model.elementwise_loss == LOGIT_LOSS,
         ))
 
     @staticmethod
@@ -71,10 +72,12 @@ class SRJaxAgent(BaseAgent):
     @staticmethod
     def sample(
         state: SRJaxState, key: PRNGKey, env_state: Array, callables, simplex: SimplexCode,
-        stochastic: bool, temperature: float,
+        stochastic: bool, temperature: float, logit: bool,
     ) -> Array:
         x = env_state.reshape(1, -1).astype(jnp.float32)
         codes = jnp.stack([f(x, p).reshape(()) for f, p in zip(callables, state.parameters)])[None]
+        if logit:
+            codes = simplex.from_logits(codes)
         if stochastic:
             logits = jnp.log(jnp.clip(simplex.probs(codes)[0], 1e-12)) / temperature
             return jax.random.categorical(key, logits)
