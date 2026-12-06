@@ -7,7 +7,7 @@ import numpy as np
 import scipy.signal as signal
 
 from ltc.sim.constants import TAU
-from ltc.sim.traffic import _ss_step, cox_traffic
+from ltc.sim.traffic import _ss_step, cox_traffic, design, InitialStateConf
 
 
 class TrafficTestCase(unittest.TestCase):
@@ -66,7 +66,33 @@ class TrafficTestCase(unittest.TestCase):
         self.assertAlmostEqual(estimated_acf, stats.acf_lag1, places=2)
         ...
 
+    def test_burn_in(self):
+        params = dict(f3dB=1 / (10 * TAU), loc=3.0, scale=0.5, initial_state=InitialStateConf.NORMAL)
+        keys = jax.random.split(jax.random.key(0), 20_000)
+        x0 = jax.vmap(cox_traffic(**params, burn_in=0).init)(keys).x
+        x = jax.vmap(cox_traffic(**params).init)(keys).x
+        # Steady-state mean of the state: (I - A)^-1 B loc.
+        b, a = signal.butter(1, 2 * TAU * params['f3dB'])
+        A, B, _, _ = signal.tf2ss(b, a)
+        x_ss = np.linalg.solve(np.eye(A.shape[0]) - A, B * params['loc']).item()
+        self.assertAlmostEqual(float(x0.mean()), 0.0, delta=0.05)
+        self.assertAlmostEqual(float(x.mean()), x_ss, delta=0.02 * x_ss)
 
+    def test_design(self):
+        for q25, q75, k, order in ((0.5, 2.0, 10, 1), (0.05, 0.3, 50, 2)):
+            params = design(q25, q75, time_scale=k * TAU, order=order)
+
+            # Simulate the log rate directly to check its quartiles.
+            b, a = signal.butter(order, params['f3dB'] * 2 * TAU, btype="low")
+            u = params['loc'] + params['scale'] * np.random.default_rng(0).standard_normal(1_000_000)
+            rate = np.exp(signal.lfilter(b, a, u)[10_000:])
+            e25, e75 = np.quantile(rate, [0.25, 0.75])
+            self.assertAlmostEqual(e25, q25, delta=0.03 * q25)
+            self.assertAlmostEqual(e75, q75, delta=0.03 * q75)
+
+            # The model itself runs with these parameters.
+            model = cox_traffic(**params)
+            model.sample(model.init(jax.random.key(0)), jax.random.key(1))
 
 
 if __name__ == "__main__":
