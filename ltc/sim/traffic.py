@@ -23,6 +23,9 @@ class ModelStats:
     mean: float
     variance: float
     acf_lag1: float
+    rate_mean: float
+    rate_variance: float
+    rate_acf_lag1: float
 
     @property
     def fano_factor(self) -> float:
@@ -127,6 +130,7 @@ def cox_traffic(
         count_lag_1_acv = rate_acv
         count_lag_1_acf = count_lag_1_acv/count_var
 
-        return ModelStats(mean=count_mean, variance=count_var, acf_lag1=count_lag_1_acf)
+        return ModelStats(mean=count_mean, variance=count_var, acf_lag1=count_lag_1_acf,
+                          rate_mean=rate_loc, rate_variance=rate_var, rate_acf_lag1=count_lag_1_acf)
 
     return TrafficModel(init, step, stats)
