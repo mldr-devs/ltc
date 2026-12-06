@@ -44,7 +44,7 @@ class TrafficTestCase(unittest.TestCase):
         state, frames = model.sample(state, key=jax.random.key(44))
 
     def test_stats(self):
-        model = cox_traffic(f3dB=1 / (10 * TAU), loc=0.1)
+        model = cox_traffic(f3dB=1 / (10 * TAU), loc=0.1, scale=0.75)
         state = model.init(jax.random.key(4))
         stats = model.stats()
 
