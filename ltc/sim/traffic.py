@@ -94,7 +94,7 @@ def cox_traffic(
 
     For filtration, we use Butterworth filter. The :param f3dB: controls the rage of autocompletion in a traffic pattern (lower f results in longer dependence).
 
-    :param f3dB: Cutoff frequency, suggested values is `1/(k TAU)` where `k` is the number of steps we expect an explosive traffic pattern.
+    :param f3dB: Cutoff frequency in Hz; `1/(k TAU)` gives a time scale of `k` TXOPs (needs `k > 2`). The log-rate ACF falls to 1/e after about `k/(2 pi)` TXOPs (order 1) to `k/3` (order 3-4).
     :param order: Filter order
     :param loc: Noise location
     :param scale: Noise scale
@@ -171,7 +171,7 @@ def design(rate_q25: float, rate_q75: float, time_scale: float, order: int = 1) 
 
     :param rate_q25: First quartile of the rate
     :param rate_q75: Third quartile of the rate
-    :param time_scale: Correlation time in seconds, `f3dB = 1/time_scale`
+    :param time_scale: `1/f3dB` in seconds; pass `k * TAU` for `k` TXOPs
     :param order: Filter order
     :return: Keyword arguments for `cox_traffic`
     """
