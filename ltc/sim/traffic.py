@@ -135,9 +135,10 @@ def cox_traffic(
         rate_acv = np.exp(2*log_rate_loc + log_rate_var)*(np.exp(log_rate_lag_1_acv)-1)
         count_lag_1_acv = rate_acv
         count_lag_1_acf = count_lag_1_acv/count_var
+        rate_lag_1_acf = rate_acv/rate_var if rate_var > 0 else np.nan
 
         return ModelStats(mean=count_mean, variance=count_var, acf_lag1=count_lag_1_acf,
-                          rate_mean=rate_loc, rate_variance=rate_var, rate_acf_lag1=count_lag_1_acf)
+                          rate_mean=rate_loc, rate_variance=rate_var, rate_acf_lag1=rate_lag_1_acf)
 
     return TrafficModel(init, step, stats)
 
