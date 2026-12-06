@@ -130,7 +130,7 @@ def cox_traffic(
         t, (y,) = signal.dimpulse(system=(b,a,1),n=n)
 
         log_rate_loc = loc*y.sum()
-        log_rate_var = np.sum(scale*np.square(y))
+        log_rate_var = np.sum(np.square(scale)*np.square(y))
         # https://en.wikipedia.org/wiki/Log-normal_distribution
         rate_loc = np.exp(log_rate_loc+0.5*log_rate_var)
         rate_var = (np.exp(log_rate_var)-1)*np.exp(2*log_rate_loc+log_rate_var)
