@@ -66,6 +66,21 @@ class TrafficTestCase(unittest.TestCase):
         self.assertAlmostEqual(estimated_acf, stats.acf_lag1, places=2)
         ...
 
+    def test_rate_acf(self):
+        for k, order in ((10, 1), (30, 3)):
+            f3dB, loc, scale = 1 / (k * TAU), 0.1, 0.75
+            stats = cox_traffic(f3dB=f3dB, order=order, loc=loc, scale=scale).stats()
+
+            # Simulate the rate directly; the model only exposes counts.
+            b, a = signal.butter(order, 2 * TAU * f3dB, btype="low")
+            u = loc + scale * np.random.default_rng(0).standard_normal(2_000_000)
+            rate = np.exp(signal.lfilter(b, a, u)[10_000:])
+            estimated_acf = np.corrcoef(rate[:-1], rate[1:])[1, 0]
+
+            self.assertAlmostEqual(estimated_acf, stats.rate_acf_lag1, places=2)
+            # Poisson noise only adds variance, so counts correlate less than the rate.
+            self.assertLess(stats.acf_lag1, stats.rate_acf_lag1)
+
     def test_burn_in(self):
         params = dict(f3dB=1 / (10 * TAU), loc=3.0, scale=0.5, initial_state=InitialStateConf.NORMAL)
         keys = jax.random.split(jax.random.key(0), 20_000)
