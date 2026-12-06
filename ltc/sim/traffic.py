@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import scipy.signal as signal
+from scipy.stats import norm
 from jax import tree
 
 from ltc.sim.constants import TAU
@@ -82,6 +83,7 @@ def cox_traffic(
     loc: float = 0.0,
     scale: float = 1.0,
     initial_state=InitialStateConf.ZERO,
+    burn_in: int = 100,
 ) -> TrafficModel:
     """
     Model factory.
@@ -97,6 +99,7 @@ def cox_traffic(
     :param loc: Noise location
     :param scale: Noise scale
     :param initial_state: How initial state is constructed
+    :param burn_in: Steps run after a NORMAL init to reach steady state
     :return: Model
     """
 
@@ -116,7 +119,10 @@ def cox_traffic(
             case InitialStateConf.ZERO:
                 return ModelState(x=jnp.zeros((n_states,)))
             case InitialStateConf.NORMAL:
-                return ModelState(x=jax.random.normal(key, (n_states,)))
+                x_key, burn_key = jax.random.split(key)
+                state = ModelState(x=jax.random.normal(x_key, (n_states,)))
+                state, _ = jax.lax.scan(step, state, jax.random.split(burn_key, burn_in))
+                return state
             case _:
                 raise Exception(f"Unknown initial_state {initial_state}")
 
@@ -154,3 +160,31 @@ def cox_traffic(
                           rate_mean=rate_loc, rate_variance=rate_var, rate_acf_lag1=count_lag_1_acf)
 
     return TrafficModel(init, step, stats)
+
+def design(rate_q25: float, rate_q75: float, time_scale: float, order: int = 1) -> dict:
+    """
+    Cox model parameters whose stationary rate has the given quartiles.
+
+    The rate is log-normal, so its quartiles fix the log-rate mean and std;
+    `loc` and `scale` are rescaled by the filter's DC gain and noise gain.
+
+    :param rate_q25: First quartile of the rate
+    :param rate_q75: Third quartile of the rate
+    :param time_scale: Correlation time in seconds, `f3dB = 1/time_scale`
+    :param order: Filter order
+    :return: Keyword arguments for `cox_traffic`
+    """
+    if not 0 < rate_q25 < rate_q75:
+        raise ValueError("Require 0 < rate_q25 < rate_q75")
+
+    f3dB = 1 / time_scale
+    # Unit-input stats give the filter gains: log rate ~ N(gain, noise_gain).
+    unit = cox_traffic(f3dB=f3dB, order=order, loc=1.0, scale=1.0).stats()
+    noise_gain = np.log1p(unit.rate_variance / unit.rate_mean**2)
+    gain = np.log(unit.rate_mean) - 0.5 * noise_gain
+
+    z = norm.ppf(0.75)
+    mu = 0.5 * (np.log(rate_q25) + np.log(rate_q75))
+    sigma = (np.log(rate_q75) - np.log(rate_q25)) / (2 * z)
+
+    return {'f3dB': f3dB, 'order': order, 'loc': float(mu / gain), 'scale': float(sigma / np.sqrt(noise_gain))}
