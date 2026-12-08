@@ -7,7 +7,7 @@ import numpy as np
 import scipy.signal as signal
 
 from ltc.sim.constants import TAU
-from ltc.sim.traffic import _ss_step, cox_traffic, design, InitialStateConf
+from ltc.sim.traffic import _ss_step, aggregate_loc, cox_traffic, design, InitialStateConf
 
 
 class TrafficTestCase(unittest.TestCase):
@@ -108,6 +108,18 @@ class TrafficTestCase(unittest.TestCase):
             # The model itself runs with these parameters.
             model = cox_traffic(**params)
             model.sample(model.init(jax.random.key(0)), jax.random.key(1))
+
+    def test_aggregate_loc_bursty(self):
+        n, tx_slots = 20, 20
+        for k, rho in ((20, 0.5), (200, 1.0)):
+            params = design(1.0, 4.0, time_scale=k * TAU)
+            loc = aggregate_loc(rho, n, tx_slots, params['scale'], params['f3dB'])
+            model = cox_traffic(f3dB=params['f3dB'], loc=loc, scale=params['scale'])
+            states = jax.vmap(model.init)(jax.random.split(jax.random.key(0), n))
+            sample = lambda s, key: jax.vmap(model.sample)(s, jax.random.split(key, n))
+            _, frames = jax.lax.scan(sample, states, jax.random.split(jax.random.key(1), 400_000))
+            load = float(jnp.mean(frames[20 * k:]) * n * tx_slots)
+            self.assertAlmostEqual(load, rho, delta=0.05 * rho)
 
 
 if __name__ == "__main__":

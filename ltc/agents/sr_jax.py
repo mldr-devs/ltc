@@ -7,7 +7,7 @@ import numpy as np
 from chex import dataclass, PRNGKey, Array
 from reinforced_lib.agents import BaseAgent, AgentState
 
-from ltc.symbolic.util import LOGIT_LOSS, SimplexCode
+from ltc.symbolic.util import LOGIT_LOSS, LOGIT_LOSS_WEIGHTED, SimplexCode
 
 
 def fronts(sr_model) -> list:
@@ -35,10 +35,16 @@ class SRJaxAgent(BaseAgent):
         stochastic: bool = False, temperature: float = 1.0,
     ):
         feature_names = getattr(sr_model, 'feature_names_in_', None)
-        if n_features is not None and feature_names is not None and n_features != len(feature_names):
+        # Full input width (the SR-Ą fit may use only some of these columns).
+        n_inputs = getattr(sr_model, 'ltc_n_inputs', getattr(sr_model, 'n_features_in_', None if feature_names is None else len(feature_names)))
+        columns = getattr(sr_model, 'ltc_columns', None)
+        # SR-Ą models take extra inputs (n_stations, rho) after the observation; ltc.run appends them in this order.
+        default = ['n_stations'] if n_features is not None and n_inputs == n_features + 1 else []
+        self.extras = tuple(getattr(sr_model, 'ltc_extras', default)) if n_features is not None else ()
+        if n_features is not None and n_inputs is not None and n_inputs != n_features + len(self.extras):
             raise ValueError(
-                f'The symbolic model was fitted on {len(feature_names)} features but the simulation supplies '
-                f'{n_features}. Match --window_size to the history the model was distilled from.'
+                f'The symbolic model was fitted on {n_inputs} features but the simulation supplies '
+                f'{n_features} + {list(self.extras)}. Match --window_size to the history the model was distilled from.'
             )
 
         index = capped_indices(sr_model, complexity_cap)
@@ -58,7 +64,8 @@ class SRJaxAgent(BaseAgent):
         self.update = jax.jit(self.update)
         self.sample = jax.jit(partial(
             self.sample, callables=callables, simplex=simplex, stochastic=stochastic, temperature=temperature,
-            logit=sr_model.elementwise_loss == LOGIT_LOSS,
+            logit=sr_model.elementwise_loss in (LOGIT_LOSS, LOGIT_LOSS_WEIGHTED), n_inputs=n_inputs,
+            columns=None if columns is None else tuple(columns),
         ))
 
     @staticmethod
@@ -72,9 +79,13 @@ class SRJaxAgent(BaseAgent):
     @staticmethod
     def sample(
         state: SRJaxState, key: PRNGKey, env_state: Array, callables, simplex: SimplexCode,
-        stochastic: bool, temperature: float, logit: bool,
+        stochastic: bool, temperature: float, logit: bool, n_inputs: int | None = None, columns: tuple | None = None,
     ) -> Array:
         x = env_state.reshape(1, -1).astype(jnp.float32)
+        if n_inputs is not None and x.shape[1] != n_inputs:
+            raise ValueError(f'The SR model takes {n_inputs} inputs, the agent got {x.shape[1]}.')
+        if columns is not None:
+            x = x[:, jnp.asarray(columns)]
         codes = jnp.stack([f(x, p).reshape(()) for f, p in zip(callables, state.parameters)])[None]
         if logit:
             codes = simplex.from_logits(codes)
