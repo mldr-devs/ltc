@@ -17,7 +17,6 @@ def fit_sr(
     output_directory: str | None = None,
     balanced: bool = False,
     logit: bool = False,
-    use_max: bool = True,
     **pysr_kwargs,
 ) -> PySRRegressor:
     """Fit one symbolic expression against the simplex-coded action.
@@ -58,12 +57,12 @@ def fit_sr(
     model = PySRRegressor(
         niterations=n_iterations,
         populations=n_populations,
-        binary_operators=["+", "*", "/", "-"] + (["max"] if use_max else []),
-        unary_operators=[] if use_max else ["exp"],
-        constraints={} if use_max else {"exp": 3},
+        binary_operators=["+", "*", "/", "-", "max"],
+        unary_operators=["exp"],
+        constraints={"exp": 3},
         # PySR maps sympy.Max to the jnp.max reduction; sympy also merges nested Max into one n-ary call.
         extra_jax_mappings={sympy.Max: "(lambda *a: jnp.stack(jnp.broadcast_arrays(*a)).max(0))",
-                            sympy.Min: "(lambda *a: jnp.stack(jnp.broadcast_arrays(*a)).min(0))"} if use_max else None,
+                            sympy.Min: "(lambda *a: jnp.stack(jnp.broadcast_arrays(*a)).min(0))"},
         **({"elementwise_loss": LOGIT_LOSS if weights is None else LOGIT_LOSS_WEIGHTED} if logit else {}),
         temp_equation_file=output_directory is None,
         turbo=False,
