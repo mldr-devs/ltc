@@ -99,6 +99,7 @@ if __name__ == "__main__":
     parser.add_argument("--extras", nargs="*", default=[], choices=["n_stations", "rho"], help="Tag columns given to the fit, in this order; ltc.run appends them to the observation.")
     parser.add_argument("--last_steps", type=int, default=0, help="Fit on the features of the newest K window steps (and the extras) only (0 = all).")
     parser.add_argument("--batch_size", type=int, default=0, help="PySR minibatch size (0 = full-data loss).")
+    parser.add_argument("--max", action=argparse.BooleanOptionalAction, default=True, help="Binary max instead of unary exp (--no-max for exp).")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
@@ -132,6 +133,7 @@ if __name__ == "__main__":
         output_directory=args.pysr_output_dir,
         balanced=args.balanced,
         logit=args.logit,
+        use_max=args.max,
         **({"batching": True, "batch_size": args.batch_size} if args.batch_size > 0 else {}),
     )
     # The agent hands the model the full observation row plus the extras; these are the columns the fit used.
