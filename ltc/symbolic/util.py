@@ -101,6 +101,7 @@ class SimplexCode:
 
 # Logistic loss on targets in [0, 1]; its minimizer is sigmoid(x) = E[y | features].
 LOGIT_LOSS = "logit_loss(x, y) = max(x, zero(x)) - x * y + log1p(exp(-abs(x)))"
+LOGIT_LOSS_WEIGHTED = "logit_loss(x, y, w) = w * (max(x, zero(x)) - x * y + log1p(exp(-abs(x))))"
 
 
 @jax.jit

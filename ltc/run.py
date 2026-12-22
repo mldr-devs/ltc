@@ -58,6 +58,15 @@ class RLStepConfig:
     legacy_tx_duration: int = 5
     tx_slots: int = TX_SLOTS
     phy_error_prob: float = 0.0
+    extras: tuple = ()
+    n_random_interval: int = 0
+    n_random_seed: int = 0
+    rho: float = 0.0
+    rho_fixed: bool = False
+    rho_random_interval: int = 0
+    rho_noise: float = 0.0
+    rho_final: float = 0.0
+    rho_switch_step: int = 0
 
 
 def init_agents(agent, key, n, post_init=lambda state: state):
@@ -347,8 +356,17 @@ def update_macro_state_from_ready_agents(
     return macro_action_types, macro_remaining, macro_durations, staged_tx
 
 
-def build_traffic(traffic_type, f3dB, loc, scale, n_stations, tx_slots):
+def nominal_rho(traffic_type, rho=None):
+    """Offered load tag of a traffic type for SR inputs; saturated gets 2.0, above every finite level."""
     if traffic_type == 'custom':
+        return 0.0 if rho is None else rho
+    return 2.0 if traffic_type == 'saturated' else TRAFFIC_LEVELS[traffic_type]['rho']
+
+
+def build_traffic(traffic_type, f3dB, loc, scale, n_stations, tx_slots, rho=None):
+    if traffic_type == 'custom':
+        if rho is not None:
+            loc = aggregate_loc(rho, n_stations, tx_slots, scale, f3dB)
         params = {'f3dB': f3dB, 'loc': loc, 'scale': scale}
     elif traffic_type == 'saturated':
         params = {'f3dB': 1.0, 'loc': SATURATED_LOC, 'scale': 0.0}
@@ -376,8 +394,31 @@ def rl_step(drl_step, legacy_step, traffic_step, n, n_drl, visibility_matrix, co
         legacy_ready = jnp.logical_and(active[n_drl:], ready[n_drl:])
 
         obs_norm = normalize_obs(c.obs, queue_size=c.buffer_states.shape[1], tx_slots=config.tx_slots)
+        drl_obs = obs_norm[:n_drl]
+        if config.extras:
+            seen = []
+            for name in config.extras:
+                if name == 'n_stations':
+                    value = jnp.sum(active)
+                    if config.n_random_interval:
+                        block_key = jax.random.fold_in(jax.random.key(config.n_random_seed), step // config.n_random_interval)
+                        value = jax.random.randint(block_key, (), 5, 41)  # the evaluated N range
+                else:
+                    # Offered load of the active stations; saturated keeps its fixed tag.
+                    value = jnp.where(step >= config.rho_switch_step, config.rho_final, config.rho) if config.rho_switch_step else config.rho
+                    value = value if config.rho_fixed else value * jnp.sum(active) / n
+                    if config.rho_random_interval or config.rho_noise:
+                        interval = config.rho_random_interval or 1000
+                        rho_key = jax.random.fold_in(jax.random.key(config.n_random_seed), 1)
+                        block_key = jax.random.fold_in(rho_key, step // interval)
+                        if config.rho_random_interval:
+                            value = jax.random.uniform(block_key, (), minval=0.1, maxval=2.0)  # the trained rho range
+                        else:
+                            value = value * jnp.exp(config.rho_noise * jax.random.normal(block_key))
+                seen.append(jnp.full((n_drl, 1), value, drl_obs.dtype))
+            drl_obs = jnp.concatenate([drl_obs.reshape(n_drl, -1), *seen], axis=1)
         drl_states, drl_actions_raw = drl_step(
-            c.drl_states, drl_keys, obs_norm[:n_drl], c.actions[:n_drl], c.rewards[:n_drl], c.terminals[:n_drl], drl_ready
+            c.drl_states, drl_keys, drl_obs, c.actions[:n_drl], c.rewards[:n_drl], c.terminals[:n_drl], drl_ready
         )
         legacy_states, legacy_actions_raw = legacy_step(
             c.legacy_states, legacy_keys, obs_norm[n_drl:], c.actions[n_drl:], c.rewards[n_drl:], c.terminals[n_drl:], legacy_ready
@@ -446,7 +487,7 @@ def rl_step(drl_step, legacy_step, traffic_step, n, n_drl, visibility_matrix, co
         tx_macro_failed = tx_done & (delivered == 0) & (tx_start_occupancy > 0)
         retry_exhausted = tx_macro_failed & (initial_ret_c >= MAX_RETRANSMISSION)
 
-        traffic_states, new_frames = traffic_step(c.traffic_states, traffic_keys)
+        traffic_states, new_frames = traffic_step(c.traffic_states, traffic_keys, step)
         (
             buffer_states,
             buffer_birth_steps,
@@ -578,6 +619,13 @@ if __name__ == '__main__':
     parser.add_argument('--scale', type=float, default=0.0, help='scale traffic generator parameter')
     parser.add_argument('--f3dB', type=float, default=1.0, help='f3dB traffic generator parameter')
     parser.add_argument('--station_change_interval', type=int, help='Apply periodic station-count changes every N global steps.')
+    parser.add_argument('--n_random_interval', type=int, default=0, help='SR: feed a uniform random N in [5, 40], redrawn every this many steps, instead of the true active count.')
+    parser.add_argument('--rho', type=float, help='Custom traffic: aggregate offered load; sets loc via aggregate_loc (overrides --loc).')
+    parser.add_argument('--rho_final', type=float, help='Custom traffic: switch the offered load to this rho at half of the run.')
+    parser.add_argument('--f3dB_final', type=float, help='With --rho_final: f3dB of the traffic after the switch (default: --f3dB).')
+    parser.add_argument('--scale_final', type=float, help='With --rho_final: scale of the traffic after the switch (default: --scale).')
+    parser.add_argument('--rho_random_interval', type=int, default=0, help='SR: feed a uniform random rho in [0.1, 2.0], redrawn every this many steps, instead of the true load.')
+    parser.add_argument('--rho_noise', type=float, default=0.0, help='SR: multiply the fed rho by lognormal(0, this), redrawn every 1000 steps.')
     parser.add_argument('--station_change_delta', type=int, default=0, help='Stations to add/remove per interval tick. Negative values remove stations.')
     parser.add_argument('--station_change_start_step', type=int, help='Global step when periodic station changes start. Defaults to interval.')
     parser.add_argument('--station_change_stop_step', type=int, help='Global step when periodic station changes stop.')
@@ -687,8 +735,19 @@ if __name__ == '__main__':
     else:
         raise ValueError(f'Unknown legacy type: {args.legacy_type}')
     legacy_step = jax.vmap(partial(agent_step, legacy))
-    traffic = build_traffic(args.traffic_type, args.f3dB, args.loc, args.scale, n, args.tx_slots)
-    traffic_step = jax.vmap(traffic.sample)
+    traffic = build_traffic(args.traffic_type, args.f3dB, args.loc, args.scale, n, args.tx_slots, args.rho)
+    sample = jax.vmap(traffic.sample)
+    traffic_step = lambda s, k, step: sample(s, k)
+    rho_switch_step = 0
+    if args.rho_final is not None:
+        if args.traffic_type != 'custom' or args.rho is None:
+            raise ValueError('--rho_final needs --traffic_type custom and --rho.')
+        # Both are order-1 filters, so they share the state shape and the switch keeps the current state.
+        f3dB_final = args.f3dB if args.f3dB_final is None else args.f3dB_final
+        scale_final = args.scale if args.scale_final is None else args.scale_final
+        sample_final = jax.vmap(build_traffic('custom', f3dB_final, args.loc, scale_final, n, args.tx_slots, args.rho_final).sample)
+        rho_switch_step = total_steps // 2
+        traffic_step = lambda s, k, step: jax.lax.cond(step >= rho_switch_step, sample_final, sample, s, k)
 
     step_config = RLStepConfig(
         schedule=StationScheduleConfig(
@@ -707,6 +766,15 @@ if __name__ == '__main__':
         legacy_tx_duration=LEGACY_TX_DURATION,
         tx_slots=args.tx_slots,
         phy_error_prob=args.phy_error_prob,
+        extras=drl.extras if args.agent_type == 'sr-jax' else (),
+        n_random_interval=args.n_random_interval,
+        n_random_seed=args.seed,
+        rho=nominal_rho(args.traffic_type, args.rho),
+        rho_fixed=args.traffic_type == 'saturated',
+        rho_random_interval=args.rho_random_interval,
+        rho_noise=args.rho_noise,
+        rho_final=args.rho_final or 0.0,
+        rho_switch_step=rho_switch_step,
     )
 
     def init_visibility(seed):

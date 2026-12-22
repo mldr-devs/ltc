@@ -105,14 +105,49 @@ def score_equation(history_path: str) -> tuple[float, float]:
     return steady_state_metrics(history, tx_slots=meta["tx_slots"])
 
 
+def combine(paths: list[str], tolerance: float, relative: bool) -> dict:
+    """One cap for a pooled model from its per-cell .eq.json files: mean throughput over the cells, then the
+    same rule as a single run. ``relative`` scores each cell against its best cap so high-load cells do not
+    dominate."""
+    runs = [json.load(open(p)) for p in paths]
+    if relative:
+        for run in runs:
+            top = max(c["throughput"] for c in run["candidates"])
+            for c in run["candidates"]:
+                c["throughput"] /= top
+    per_cap = {}
+    for run in runs:
+        for c in run["candidates"]:
+            per_cap.setdefault(c["index"], []).append(c)
+    rows = [{"index": k, "complexity": v[0]["complexity"], "equation": v[0]["equation"],
+             "throughput": sum(c["throughput"] for c in v) / len(v),
+             "min_throughput": min(c["throughput"] for c in v),
+             "fairness": sum(c["fairness"] for c in v) / len(v),
+             "min_fairness": min(c["fairness"] for c in v),
+             "per_cell": {p: [c["throughput"], c["fairness"]] for p, c in zip(paths, v)}}
+            for k, v in sorted(per_cap.items()) if len(v) == len(runs)]
+    top = max(r["throughput"] for r in rows)
+    tied = [r for r in rows if r["throughput"] >= top * (1 - tolerance)]
+    best = min(tied, key=lambda r: (r["complexity"], -r["throughput"]))
+    for r in rows:
+        print(f"  cap {r['index']:2d}: mean thr {r['throughput']:.4f} (min {r['min_throughput']:.4f}), "
+              f"mean Jain {r['fairness']:.3f} (min {r['min_fairness']:.3f})" + ("  <- selected" if r is best else ""))
+    return {**best, "tolerance": tolerance, "tied": [r["index"] for r in tied], "candidates": rows}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Replay every equation on the PySR front and record the best one."
     )
-    parser.add_argument("--sr_pkl", type=str, required=True,
+    parser.add_argument("--sr_pkl", type=str,
                         help="Fitted model from ltc.symbolic.sr_split.")
-    parser.add_argument("--cfg", type=str, required=True,
+    parser.add_argument("--cfg", type=str,
                         help="Experiment cfg file whose ltc.run flags each replay inherits.")
+    parser.add_argument("--combine", type=str, nargs="+",
+                        help="Instead of replaying: per-cell .eq.json files of one pooled model, "
+                             "combined into one cap (needs --output).")
+    parser.add_argument("--relative", action="store_true", default=False,
+                        help="With --combine: score each cell relative to its best cap.")
     parser.add_argument("--output", type=str, default=None,
                         help="Output .json. Defaults to <sr_pkl without .pkl>.eq.json, "
                              "which is where ltc.run looks for it.")
@@ -138,6 +173,17 @@ if __name__ == "__main__":
     parser.add_argument("--keep_runs", action="store_true", default=False,
                         help="Keep the per-candidate scratch directories for inspection.")
     args = parser.parse_args()
+
+    if args.combine:
+        if not args.output:
+            parser.error("--combine needs --output.")
+        best = combine(args.combine, args.tolerance, args.relative)
+        with open(args.output, "w") as f:
+            json.dump(best, f, indent=2)
+        print(f"Selected cap {best['index']}: {best['equation']}\nSaved: {args.output}")
+        sys.exit()
+    if not (args.sr_pkl and args.cfg):
+        parser.error("--sr_pkl and --cfg are required unless --combine is given.")
 
     with open(args.sr_pkl, "rb") as f:
         sr_model = pickle.load(f)
