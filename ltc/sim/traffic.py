@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import scipy.signal as signal
+from scipy.optimize import brentq
 from scipy.stats import norm
 from jax import tree
 
@@ -53,8 +54,21 @@ class InitialStateConf(Enum):
     NORMAL = 1
 
 
-def aggregate_loc(rho: float, n_stations: int) -> float:
-    return float(np.log(-np.log1p(-rho / n_stations)))
+def aggregate_loc(rho: float, n_stations: int, scale: float = 0.0, f3dB: float = 1.0, order: int = 1) -> float:
+    """`loc` giving an aggregate arrival probability of `rho` per step: the buffer holds one frame, so each
+    station needs P(n >= 1) = rho / n_stations. With `scale > 0` the log-rate is y ~ N(loc, var_y) and
+    E[1 - exp(-e^y)] = rho / n_stations is solved numerically."""
+    p = rho / n_stations
+    if scale == 0:
+        return float(np.log(-np.log1p(-p)))
+    fs = 1 / TAU
+    normalized_cutoff = f3dB / (fs / 2)
+    b, a = signal.butter(order, normalized_cutoff, btype="low", analog=False)
+    _, (h,) = signal.dimpulse(system=(b, a, 1), n=int(fs / normalized_cutoff))
+    sd = scale * float(np.sqrt(np.sum(np.square(h))))
+    x, w = np.polynomial.hermite_e.hermegauss(100)
+    w = w / w.sum()
+    return float(brentq(lambda loc: w @ -np.expm1(-np.exp(loc + sd * x)) - p, -60.0, 60.0))
 
 
 def cox_traffic(

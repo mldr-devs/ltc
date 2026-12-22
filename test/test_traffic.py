@@ -76,6 +76,17 @@ class TrafficTestCase(unittest.TestCase):
                 load = n * jnp.mean(frames[1000:] > 0)
                 self.assertAlmostEqual(float(load), rho, delta=0.02 * rho)
 
+    def test_aggregate_loc_bursty(self):
+        for scale, f3dB in ((2.779202598899199, 9.11743253099927), (8.263366447564541, 0.9117432530999271)):
+            for rho, n in ((0.1, 5), (1.0, 40)):
+                model = cox_traffic(f3dB=f3dB, loc=aggregate_loc(rho, n, scale, f3dB), scale=scale,
+                                    initial_state=InitialStateConf.NORMAL)
+                states = jax.vmap(model.init)(jax.random.split(jax.random.key(0), 400))
+                sample = lambda s, k: jax.vmap(model.sample)(s, jax.random.split(k, 400))
+                _, frames = jax.lax.scan(sample, states, jax.random.split(jax.random.key(1), 50_000))
+                load = n * jnp.mean(frames > 0)
+                self.assertAlmostEqual(float(load), rho, delta=0.05 * rho)
+
     def test_rate_acf(self):
         for k, order in ((10, 1), (30, 3)):
             f3dB, loc, scale = 1 / (k * TAU), 0.1, 0.75

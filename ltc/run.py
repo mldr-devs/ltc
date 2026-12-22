@@ -193,7 +193,7 @@ def rl_step(
     station_change_start_step=0, station_change_stop_step=None, station_change_target=None, noise_dims=0, zero_obs=False,
     use_raw_obs=False, compute_hist=True, perfect_channel_obs=False, lbt=False, force_cs_on_empty_buffer=False,
     visibility_matrix=None, reward_fn=None, extras=(), n_random_interval=0, rho=0.0, rho_fixed=False,
-    rho_random_interval=0, rho_noise=0.0, extras_seed=0,
+    rho_random_interval=0, rho_noise=0.0, extras_seed=0, traffic_step_final=None, rho_switch_step=0, rho_final=0.0,
 ):
     def rl_step_coroutine(c, step):
         active = schedule_active_stations(
@@ -232,7 +232,8 @@ def rl_step(
                         value = jax.random.randint(block_key, (), 5, 41)
                 else:
                     # Offered load of the active stations; saturated keeps its fixed tag.
-                    value = rho if rho_fixed else rho * jnp.sum(active) / n
+                    value = jnp.where(step >= rho_switch_step, rho_final, rho) if rho_switch_step else rho
+                    value = value if rho_fixed else value * jnp.sum(active) / n
                     if rho_random_interval or rho_noise:
                         interval = rho_random_interval or 1000
                         block_key = jax.random.fold_in(jax.random.fold_in(jax.random.key(extras_seed), 1), step // interval)
@@ -263,7 +264,11 @@ def rl_step(
         if force_cs_on_empty_buffer:
             actions = apply_empty_buffer_constraint(actions, c.buffer_states)
 
-        traffic_states, new_frames = traffic_step(c.traffic_states, traffic_keys)
+        if traffic_step_final is None:
+            traffic_states, new_frames = traffic_step(c.traffic_states, traffic_keys)
+        else:
+            traffic_states, new_frames = jax.lax.cond(
+                step >= rho_switch_step, traffic_step_final, traffic_step, c.traffic_states, traffic_keys)
         buffer_states, channel_state, phy_error = simulate(c.buffer_states, new_frames, actions, sim_key, error_probability=phy_error_prob)
         observed_channel_states = hidden_station_observation(visibility_matrix, channel_state, actions)
 
@@ -358,6 +363,9 @@ def setup_args():
     parser.add_argument('--sr_eq', type=int, help='Complexity cap of the SR equations: each output uses its best front equation of at most this complexity. Defaults to the cap ltc.symbolic.sr_select recorded in <sr_pkl without .pkl>.eq.json, else PySR\'s own pick. PySR ranks the front by fit, which does not predict whether the decoded expression is a working policy.')
     parser.add_argument('--n_random_interval', type=int, default=0, help='SR: feed a uniform random N in [5, 40], redrawn every this many steps, instead of the true active count.')
     parser.add_argument('--rho', type=float, help='Custom traffic: aggregate offered load; sets loc via aggregate_loc (overrides --loc).')
+    parser.add_argument('--rho_final', type=float, help='Custom traffic: switch the offered load to this rho at half of the run.')
+    parser.add_argument('--f3dB_final', type=float, help='With --rho_final: f3dB of the traffic after the switch (default: --f3dB).')
+    parser.add_argument('--scale_final', type=float, help='With --rho_final: scale of the traffic after the switch (default: --scale).')
     parser.add_argument('--rho_random_interval', type=int, default=0, help='SR: feed a uniform random rho in [0.1, 2.0], redrawn every this many steps, instead of the true load.')
     parser.add_argument('--rho_noise', type=float, default=0.0, help='SR: multiply the fed rho by lognormal(0, this), redrawn every 1000 steps.')
     parser.add_argument('--skip_git_check', action='store_true', default=False, help='Skip clean git worktree check.')
@@ -584,7 +592,7 @@ if __name__ == '__main__':
         traffic = cox_traffic(f3dB=0.1, loc=-5.0, scale=5.0, initial_state=InitialStateConf.ZERO)
     elif traffic_type == 'custom':
         if args.rho is not None:
-            loc = args.loc = aggregate_loc(args.rho, n)
+            loc = args.loc = aggregate_loc(args.rho, n, scale, f3dB)
         traffic = cox_traffic(f3dB=f3dB, loc=loc, scale=scale, initial_state=InitialStateConf.ZERO)
     elif traffic_type in TRAFFIC_LEVELS:
         args.loc = aggregate_loc(TRAFFIC_LEVELS[traffic_type], n)
@@ -593,6 +601,17 @@ if __name__ == '__main__':
         raise ValueError(f'Unknown traffic type: {traffic_type}')
 
     traffic_states, traffic_step = init_traffic(traffic, init_key, n)
+    traffic_step_final, rho_switch_step = None, 0
+    if args.rho_final is not None:
+        if traffic_type != 'custom' or args.rho is None:
+            raise ValueError('--rho_final needs --traffic_type custom and --rho.')
+        # Both are order-1 filters, so they share the state shape and the switch keeps the current state.
+        f3dB_final = f3dB if args.f3dB_final is None else args.f3dB_final
+        scale_final = scale if args.scale_final is None else args.scale_final
+        traffic_step_final = jax.vmap(cox_traffic(
+            f3dB=f3dB_final, loc=aggregate_loc(args.rho_final, n, scale_final, f3dB_final), scale=scale_final,
+            initial_state=InitialStateConf.ZERO).sample)
+        rho_switch_step = total_steps // 2
 
     extras = drl.extras if agent_type == 'sr-jax' else ()
     rl_step_fn, _, _ = rl_step(
@@ -625,6 +644,9 @@ if __name__ == '__main__':
         rho_random_interval=args.rho_random_interval,
         rho_noise=args.rho_noise,
         extras_seed=seed,
+        traffic_step_final=traffic_step_final,
+        rho_switch_step=rho_switch_step,
+        rho_final=args.rho_final or 0.0,
     )
     run_epoch = jax.jit(partial(jax.lax.scan, rl_step_fn), donate_argnums=0)
     carry = Carry(
