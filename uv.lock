@@ -48,8 +48,8 @@ name = "anyio"
 version = "4.14.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "idna" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+    { name = "idna", marker = "sys_platform != 'emscripten'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13' and sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/61/cc/a381afa6efea9f496eff839d4a6a1aed3bfafc7b3ab4b0d1b243a12573dd/anyio-4.14.2.tar.gz", hash = "sha256:cfa139f3ed1a23ee8f88a145ddb5ac7605b8bbfd8592baacd7ce3d8bb4313c7f", size = 260176, upload-time = "2026-07-12T20:29:07.082Z" }
 wheels = [
@@ -61,8 +61,8 @@ name = "array-record"
 version = "0.8.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "absl-py" },
-    { name = "etils", extra = ["epath"] },
+    { name = "absl-py", marker = "sys_platform != 'win32'" },
+    { name = "etils", extra = ["epath"], marker = "sys_platform != 'win32'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/44/ff/8238c28f9bfda365ba991fc2b8a566c71847fc5a2d0913158aeadafd4e63/array_record-0.8.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:dada305fa0dfa3fd6f5f263c43ed37546f815e4f33ce30b066175384dead752e", size = 3989102, upload-time = "2025-11-13T16:15:33.845Z" },
@@ -99,7 +99,7 @@ name = "cffi"
 version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy' and sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz", hash = "sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be", size = 530807, upload-time = "2026-08-03T21:21:18.939Z" }
 wheels = [
@@ -1102,7 +1102,7 @@ requires-dist = [
     { name = "joblib", marker = "extra == 'symbolic'", specifier = ">=1.5.3" },
     { name = "marimo", marker = "extra == 'symbolic'", specifier = ">=0.23.5" },
     { name = "pandas", marker = "extra == 'symbolic'", specifier = ">=2.0.0" },
-    { name = "pysr", marker = "extra == 'symbolic'", specifier = "~=2.0.0" },
+    { name = "pysr", marker = "extra == 'symbolic'", specifier = "~=2.1.0" },
     { name = "reinforced-lib", specifier = "~=2.0.4" },
     { name = "salib", marker = "extra == 'analysis'", specifier = "~=1.5.2" },
     { name = "scikit-learn", marker = "extra == 'symbolic'", specifier = ">=1.8.0" },
@@ -2010,7 +2010,7 @@ wheels = [
 
 [[package]]
 name = "pysr"
-version = "2.0.0"
+version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2021,9 +2021,9 @@ dependencies = [
     { name = "sympy" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/69/1b/2caf184921e44cf08ace187db18ceec19ee79b6309c54c5916dc1d2bcc66/pysr-2.0.0.tar.gz", hash = "sha256:73673f002f5d2b2986066f0d0b194756280912e978fe27be80b2bb7053d913ab", size = 2525279, upload-time = "2026-08-26T08:29:33.638Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a3/34/f7b6d878730758ba4a1500c3d407907e522825f56fe6a2d87d4f7dcaeebc/pysr-2.1.0.tar.gz", hash = "sha256:0b6281a08233dec6dc040596b7dce88a6d47d4fff4a9f81170a5c36885a102db", size = 2534219, upload-time = "2026-08-29T23:32:42.137Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bc/c2/5dc6814808f29fe4fc5609e7fb469198e04d7d2c274c74ca14a2542babc3/pysr-2.0.0-py3-none-any.whl", hash = "sha256:4bacdce5eb3784983e8fec7b169b7065b00578c135c61ce7d448775334d9330d", size = 144601, upload-time = "2026-08-26T08:29:32.069Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/75/d5296863b48b6e51dc4292c51336b13239c2fe4f54a4cbafddcc62ad05eb/pysr-2.1.0-py3-none-any.whl", hash = "sha256:183b951f0fca759c5fba6b9c717524d9b5bc0f8ddf2e5e6becfce4642db04747", size = 150758, upload-time = "2026-08-29T23:32:40.623Z" },
 ]
 
 [[package]]
@@ -2098,7 +2098,7 @@ name = "pyzmq"
 version = "27.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "implementation_name == 'pypy'" },
+    { name = "cffi", marker = "implementation_name == 'pypy' and sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e7/8d/5b3d5631c2f4b4b8862f64cd0c9eb777b5710eeb5125b4be8dd0a200a4c0/pyzmq-27.2.0.tar.gz", hash = "sha256:54d4259d1bfae24ecdb5ca79f7acc2eac6c286a02d6a0ae617797cb45f0726d3", size = 292316, upload-time = "2026-08-20T19:08:21.19Z" }
 wheels = [
@@ -2426,8 +2426,8 @@ name = "starlette"
 version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anyio" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+    { name = "anyio", marker = "sys_platform != 'emscripten'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13' and sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b5/b4/205b0d5241d934e8add0c38aa924c4f9fb7330834ff11e5444db964ec3f9/starlette-1.6.0.tar.gz", hash = "sha256:d4e3ac5e546444960c710297a3c9fc3f7ebae1b7e963f3d36173b49da535be9b", size = 2716969, upload-time = "2026-08-08T18:27:57.512Z" }
 wheels = [
@@ -2644,8 +2644,8 @@ name = "uvicorn"
 version = "0.52.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click" },
-    { name = "h11" },
+    { name = "click", marker = "sys_platform != 'emscripten'" },
+    { name = "h11", marker = "sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f2/0f/3f86e61397dd33bf2ccf28188c40db6a740658aeebbbf6e7dbc101a1f487/uvicorn-0.52.4.tar.gz", hash = "sha256:73acfee47a0b133c5de13d219492d62d8a31e935f4fe6e41a232451a15379f86", size = 100627, upload-time = "2026-08-19T06:27:41.821Z" }
 wheels = [
