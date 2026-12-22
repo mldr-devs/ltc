@@ -82,6 +82,26 @@ class SimplexCode:
         """
         return jnp.argmax(codes @ self.codes, axis=1)
 
+    @jax.jit
+    def to_unit(self, codes: jax.Array) -> jax.Array:
+        """
+        Simplex codes (shape (N, T-1)) rescaled per coordinate onto [0, 1].
+        """
+        lo, hi = self.codes.min(axis=1), self.codes.max(axis=1)
+        return (codes - lo) / (hi - lo)
+
+    @jax.jit
+    def from_logits(self, logits: jax.Array) -> jax.Array:
+        """
+        Simplex codes (shape (N, T-1)) from per-coordinate logits of ``to_unit(codes)``.
+        """
+        lo, hi = self.codes.min(axis=1), self.codes.max(axis=1)
+        return lo + (hi - lo) * jax.nn.sigmoid(jnp.nan_to_num(logits))
+
+
+# Logistic loss on targets in [0, 1]; its minimizer is sigmoid(x) = E[y | features].
+LOGIT_LOSS = "logit_loss(x, y) = max(x, zero(x)) - x * y + log1p(exp(-abs(x)))"
+
 
 @jax.jit
 def history_reshape(observations: jax.Array) -> jax.Array:
