@@ -235,8 +235,8 @@ if __name__ == "__main__":
     top = max(c["throughput"] for c in candidates)
     tied = [c for c in candidates if c["throughput"] >= top * (1 - args.tolerance)]
     best = min(tied, key=lambda c: (c["complexity"], -c["throughput"]))
-    picks = sr_model.get_best()
-    pysr_pick = max(int(r["complexity"]) for r in (picks if isinstance(picks, list) else [picks]))
+    picks = [m.get_best() for m in (sr_model if isinstance(sr_model, list) else [sr_model])]
+    pysr_pick = max(int(r["complexity"]) for p in picks for r in (p if isinstance(p, list) else [p]))
 
     output = args.output or f"{args.sr_pkl.removesuffix('.pkl')}.eq.json"
     with open(output, "w") as f:

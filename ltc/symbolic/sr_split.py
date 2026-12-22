@@ -19,16 +19,27 @@ from ltc.sim.constants import MAX_MACRO_DURATION
 import pandas as pd
 
 KEYS = ["agent", "action", "weight"]
+CATEGORICAL = ["action_tx", "action_cs", "action_idle", "channel_last_cs_busy", "channel_last_cs_tx_same_type",
+               "channel_last_tx_collision_other"]
+# Newest-step values that define each case; ltc.run picks the per-case model whose values match.
+CASES = {"tx": {"action_tx": 1.0}, "cs_free": {"action_cs": 1.0, "channel_last_cs_busy": 0.0},
+         "cs_busy": {"action_cs": 1.0, "channel_last_cs_busy": 1.0}}
+
+
+def newest(df: pd.DataFrame, name: str) -> str:
+    return max((c for c in df.columns if c.rsplit("_", 1)[0] == name), key=lambda c: int(c.rsplit("_", 1)[1]))
 
 
 def pooled_frame(files: list[str], splits: list[str], rows_per_n: int = 0, seed: int = 0, keep_tx: bool = False,
-                 rhos: list[float] | None = None) -> pd.DataFrame:
+                 rhos: list[float] | None = None, case: str | None = None) -> pd.DataFrame:
     """``keep_tx`` keeps every TX row and subsamples only the rest, weighting the sampled rows by their inverse
     sampling rate so the fit still targets the teacher's conditional probabilities. Weights sum to the row
     count within each file, so every file counts the same."""
     frames = []
     for i, (file, split) in enumerate(zip(files, splits)):
         df = train_frame(pd.read_csv(file), split)
+        if case:
+            df = df[(df[[newest(df, k) for k in CASES[case]]] == list(CASES[case].values())).all(axis=1)]
         n = sum(map(len, load_split(split)))
         if 0 < rows_per_n < len(df):
             if keep_tx:
@@ -99,6 +110,7 @@ if __name__ == "__main__":
     parser.add_argument("--extras", nargs="*", default=[], choices=["n_stations", "rho"], help="Tag columns given to the fit, in this order; ltc.run appends them to the observation.")
     parser.add_argument("--last_steps", type=int, default=0, help="Fit on the features of the newest K window steps (and the extras) only (0 = all).")
     parser.add_argument("--batch_size", type=int, default=0, help="PySR minibatch size (0 = full-data loss).")
+    parser.add_argument("--case", choices=list(CASES), help="Fit only the rows of this case, without the categorical inputs.")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
@@ -111,7 +123,7 @@ if __name__ == "__main__":
     if "rho" in args.extras and not args.rho:
         parser.error("--extras rho needs --rho.")
 
-    df = pooled_frame(args.file, splits, args.rows_per_n, args.seed, args.keep_tx, args.rho)
+    df = pooled_frame(args.file, splits, args.rows_per_n, args.seed, args.keep_tx, args.rho, args.case)
     tags = ["n_stations"] + (["rho"] if args.rho else [])
     keys = [k for k in KEYS if k in df]
     obs = [c for c in df.columns if c not in tags + keys]
@@ -121,6 +133,8 @@ if __name__ == "__main__":
         used = [c for c in obs if int(c.rsplit("_", 1)[1]) >= window - args.last_steps] + args.extras
     else:
         used = inputs
+    if args.case:
+        used = [c for c in used if c.rsplit("_", 1)[0] not in CATEGORICAL]
     df_train = df[used + keys]
 
     print("Fitting symbolic regression on the train half...")
@@ -138,6 +152,8 @@ if __name__ == "__main__":
     sr_model.ltc_columns = [inputs.index(c) for c in used]
     sr_model.ltc_n_inputs = len(inputs)
     sr_model.ltc_extras = args.extras
+    if args.case:
+        sr_model.ltc_case = {inputs.index(newest(df, k)): v for k, v in CASES[args.case].items()}
 
     sr_path = f"{out_prefix}.split_sr.pkl"
     with open(sr_path, "wb") as f:
