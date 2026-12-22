@@ -36,6 +36,7 @@ from ltc.sim import (
     transmission_outcome
 )
 from ltc.sim.constants import INITIAL_CAPACITY, TRAFFIC_LEVELS, Actions, Features
+from ltc.sim.features import select_features
 from ltc.utils.history import build_history_filename, ensure_clean_git_worktree, get_short_commit_hash
 from ltc.utils.scan_states import Carry, Output
 from ltc.utils.plots import plot_all, plot_first
@@ -43,7 +44,7 @@ from ltc.utils.plots import plot_all, plot_first
 
 
 def _sr_eq(args):
-    """--sr_eq, else the index ltc.symbolic.sr_select replayed its way to, else None.
+    """--sr_eq, else the complexity cap ltc.symbolic.sr_select replayed its way to, else None.
 
     None hands the choice back to PySR's own model_selection. That is what
     sr_select itself runs with an explicit --sr_eq to avoid, so the sidecar it is
@@ -60,10 +61,21 @@ def _sr_eq(args):
     import json
 
     with open(sidecar) as f:
-        index = int(json.load(f)['index'])
+        cap = int(json.load(f)['index'])
 
-    print(f'SR equation {index} selected by ltc.symbolic.sr_select ({sidecar})')
-    return index
+    print(f'SR complexity cap {cap} selected by ltc.symbolic.sr_select ({sidecar})')
+    return cap
+
+
+def nominal_rho(traffic_type, rho=None):
+    """Offered load fed to SR models that take rho; saturated gets 2.0, above every finite level."""
+    if traffic_type == 'custom' and rho is not None:
+        return rho
+    if traffic_type == 'saturated':
+        return 2.0
+    if traffic_type in TRAFFIC_LEVELS:
+        return TRAFFIC_LEVELS[traffic_type]
+    raise ValueError(f'The SR model takes rho, but {traffic_type} traffic has no nominal load; use --traffic_type custom --rho.')
 
 
 def init_agents(agent, key, n, node_ids=None, force_idle_on_empty_buffer=False):
@@ -180,7 +192,8 @@ def rl_step(
     one_shot_step=None, one_shot_target=None, station_change_interval=None, station_change_delta=0,
     station_change_start_step=0, station_change_stop_step=None, station_change_target=None, noise_dims=0, zero_obs=False,
     use_raw_obs=False, compute_hist=True, perfect_channel_obs=False, lbt=False, force_cs_on_empty_buffer=False,
-    visibility_matrix=None, reward_fn=None,
+    visibility_matrix=None, reward_fn=None, extras=(), n_random_interval=0, rho=0.0, rho_fixed=False,
+    rho_random_interval=0, rho_noise=0.0, extras_seed=0,
 ):
     def rl_step_coroutine(c, step):
         active = schedule_active_stations(
@@ -201,13 +214,35 @@ def rl_step(
         traffic_keys = jax.random.split(traffic_key, n)
 
         obs_norm = normalize_obs(c.obs)
-        if noise_dims > 0:
+        # Distilled policies were fitted on the raw observation, so they get it whatever --noise_dims is.
+        if use_raw_obs:
+            obs_drl = c.obs[:n_drl].astype(jnp.float32)
+        elif noise_dims > 0:
             noise = jax.random.normal(noise_key, (n_drl, obs_norm.shape[1], noise_dims))
             obs_drl = noise if zero_obs else jnp.concatenate([obs_norm[:n_drl], noise], axis=-1)
-        elif use_raw_obs:
-            obs_drl = c.obs[:n_drl].astype(jnp.float32)
         else:
             obs_drl = obs_norm[:n_drl]
+        if extras:
+            seen = []
+            for name in extras:
+                if name == 'n_stations':
+                    value = jnp.sum(active)
+                    if n_random_interval:
+                        block_key = jax.random.fold_in(jax.random.key(extras_seed), step // n_random_interval)
+                        value = jax.random.randint(block_key, (), 5, 41)
+                else:
+                    # Offered load of the active stations; saturated keeps its fixed tag.
+                    value = rho if rho_fixed else rho * jnp.sum(active) / n
+                    if rho_random_interval or rho_noise:
+                        interval = rho_random_interval or 1000
+                        block_key = jax.random.fold_in(jax.random.fold_in(jax.random.key(extras_seed), 1), step // interval)
+                        if rho_random_interval:
+                            value = jax.random.uniform(block_key, (), minval=0.1, maxval=2.0)
+                        else:
+                            value = value * jnp.exp(rho_noise * jax.random.normal(block_key))
+                seen.append(jnp.full((n_drl, 1), value, jnp.float32))
+            # Flat rows: the window's features as the SR CSV orders them, then the extras.
+            obs_drl = jnp.concatenate([select_features(obs_drl, tuple(Features)).reshape(n_drl, -1), *seen], axis=1)
         # Simulator verdicts on the previous slot, handed to agents that ask for them so they
         # never have to infer the outcome from the sign of their reward.
         aux = (
@@ -320,7 +355,11 @@ def setup_args():
     parser.add_argument('--forest_pkl', type=str, help='Path to the fitted random forest, as saved by ltc.symbolic.forest_split (required by --agent_type forester).')
     parser.add_argument('--stochastic_policy', action=argparse.BooleanOptionalAction, default=True, help='Sample the action from the distilled policy instead of taking its argmax (--agent_type sr-jax and forester).')
     parser.add_argument('--policy_temperature', type=float, default=1.0, help='Temperature of --stochastic_policy. Below 1.0 sharpens towards the argmax, above 1.0 flattens towards uniform.')
-    parser.add_argument('--sr_eq', type=int, help='Equation index to use from the PySR Pareto front. Defaults to the index ltc.symbolic.sr_select recorded in <sr_pkl without .pkl>.eq.json, and to the one PySR itself reports as best when there is no such file. PySR ranks the front by fit, which does not predict whether the decoded expression is a working policy.')
+    parser.add_argument('--sr_eq', type=int, help='Complexity cap of the SR equations: each output uses its best front equation of at most this complexity. Defaults to the cap ltc.symbolic.sr_select recorded in <sr_pkl without .pkl>.eq.json, else PySR\'s own pick. PySR ranks the front by fit, which does not predict whether the decoded expression is a working policy.')
+    parser.add_argument('--n_random_interval', type=int, default=0, help='SR: feed a uniform random N in [5, 40], redrawn every this many steps, instead of the true active count.')
+    parser.add_argument('--rho', type=float, help='Custom traffic: aggregate offered load; sets loc via aggregate_loc (overrides --loc).')
+    parser.add_argument('--rho_random_interval', type=int, default=0, help='SR: feed a uniform random rho in [0.1, 2.0], redrawn every this many steps, instead of the true load.')
+    parser.add_argument('--rho_noise', type=float, default=0.0, help='SR: multiply the fed rho by lognormal(0, this), redrawn every 1000 steps.')
     parser.add_argument('--skip_git_check', action='store_true', default=False, help='Skip clean git worktree check.')
     parser.add_argument('--replay_buffer_size', type=int, default=30000, help='Experience replay buffer of --agent_type ddqn, per agent. The buffer is allocated whole at init and vmapped over the stations, which makes it the largest single allocation of a training run: two [n, size, window_size, n_features] float32 arrays, 141 MiB at n=10 and 706 MiB at n=50 with the default. Lower it when the GPU runs out of memory at init -- it changes what the agent learns, so try the allocator first (export XLA_PYTHON_CLIENT_PREALLOCATE=true).')
     parser.add_argument('--weight_hist', action='store_true', default=False, help='Record the per-step network weight histogram. Costs ~2 GB of history at n=50 over 100k steps.')
@@ -467,11 +506,11 @@ if __name__ == '__main__':
             raise ValueError('--sr_pkl is required when --agent_type is sr-jax.')
         with open(args.sr_pkl, 'rb') as f:
             sr_model = pickle.load(f)
-        # Write the resolved index back, so the history records the equation that
+        # Write the resolved cap back, so the history records the equations that
         # actually ran instead of the 'best' placeholder.
         args.sr_eq = _sr_eq(args)
         drl = SRJaxAgent(
-            sr_model, equation_index=args.sr_eq, n_actions=num_actions,
+            sr_model, complexity_cap=args.sr_eq, n_actions=num_actions,
             n_features=window_size * len(Features),
             stochastic=args.stochastic_policy, temperature=args.policy_temperature,
         )
@@ -544,6 +583,8 @@ if __name__ == '__main__':
     elif traffic_type == 'bursty':
         traffic = cox_traffic(f3dB=0.1, loc=-5.0, scale=5.0, initial_state=InitialStateConf.ZERO)
     elif traffic_type == 'custom':
+        if args.rho is not None:
+            loc = args.loc = aggregate_loc(args.rho, n)
         traffic = cox_traffic(f3dB=f3dB, loc=loc, scale=scale, initial_state=InitialStateConf.ZERO)
     elif traffic_type in TRAFFIC_LEVELS:
         args.loc = aggregate_loc(TRAFFIC_LEVELS[traffic_type], n)
@@ -553,6 +594,7 @@ if __name__ == '__main__':
 
     traffic_states, traffic_step = init_traffic(traffic, init_key, n)
 
+    extras = drl.extras if agent_type == 'sr-jax' else ()
     rl_step_fn, _, _ = rl_step(
         drl_step,
         legacy_step,
@@ -576,6 +618,13 @@ if __name__ == '__main__':
         force_cs_on_empty_buffer=args.force_cs_on_empty_buffer,
         visibility_matrix=visibility_matrix,
         reward_fn=reward_fn,
+        extras=extras,
+        n_random_interval=args.n_random_interval,
+        rho=nominal_rho(traffic_type, args.rho) if 'rho' in extras else 0.0,
+        rho_fixed=traffic_type == 'saturated',
+        rho_random_interval=args.rho_random_interval,
+        rho_noise=args.rho_noise,
+        extras_seed=seed,
     )
     run_epoch = jax.jit(partial(jax.lax.scan, rl_step_fn), donate_argnums=0)
     carry = Carry(

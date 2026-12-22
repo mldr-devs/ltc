@@ -83,6 +83,8 @@ PAGE_FLAGS      ?=
 # Distillation size knobs, forwarded to ltc.symbolic.sr_split.
 SR_ITERATIONS    ?= 100
 SR_POPULATIONS   ?= 10
+# Further ltc.symbolic.sr_split flags, e.g. --logit --last_steps 1 --keep_tx --rows_per_n 3200.
+SR_FLAGS         ?=
 FOREST_ESTIMATORS ?= 50
 # Set to --balanced to class-balance the forest. Empty by default: balancing
 # deadlocked the replayed forest in every cell of a {50, 1500} trees x {pooled, last
@@ -192,7 +194,7 @@ $(OUT)/%.split_forest.pkl: $(OUT)/%.csv $(OUT)/%.split.json ltc/symbolic/forest_
 $(OUT)/%.split_sr.pkl: $(OUT)/%.csv $(OUT)/%.split.json ltc/symbolic/sr_split.py ltc/symbolic/sr.py
 	python -m ltc.symbolic.sr_split --file "$(OUT)/$*.csv" --split "$(OUT)/$*.split.json" \
 		--output "$(OUT)/$*" --pysr_output_dir $(OUT)/output_split \
-		--n_iterations $(SR_ITERATIONS) --n_populations $(SR_POPULATIONS) $(SR_BALANCED)
+		--n_iterations $(SR_ITERATIONS) --n_populations $(SR_POPULATIONS) $(SR_BALANCED) $(SR_FLAGS)
 
 # 4a. Replay the distilled forest as the station policy, under the experiment's own
 # traffic and topology flags.

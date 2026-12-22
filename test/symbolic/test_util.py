@@ -3,7 +3,7 @@ import unittest
 import jax.numpy as jnp
 import numpy as np
 
-from ltc.symbolic.util import history_reshape
+from ltc.symbolic.util import SimplexCode, history_reshape
 
 
 class TestHistoryReshape(unittest.TestCase):
@@ -69,3 +69,13 @@ class TestHistoryReshape(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLogitCoding(unittest.TestCase):
+    def test_round_trip(self):
+        for T in (2, 10):
+            sc = SimplexCode(T=T)
+            codes = sc.encode(jnp.arange(T))
+            unit = np.clip(np.asarray(sc.to_unit(codes)), 1e-6, 1 - 1e-6)
+            np.testing.assert_allclose(sc.from_logits(jnp.log(unit / (1 - unit))), codes, atol=1e-4)
+            np.testing.assert_array_equal(sc.decode(sc.from_logits(jnp.log(unit / (1 - unit)))), np.arange(T))

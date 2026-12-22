@@ -1,10 +1,7 @@
 import argparse
-import os
 import pickle
 
-from ltc.symbolic.util import SimplexCode
-
-# os.environ.setdefault("PYTHON_JULIAPKG_EXE", "/opt/homebrew/bin/julia")
+from ltc.symbolic.util import LOGIT_LOSS, LOGIT_LOSS_WEIGHTED, SimplexCode
 
 import numpy as np
 import pandas as pd
@@ -18,6 +15,8 @@ def fit_sr(
     n_populations: int = 10,
     output_directory: str | None = None,
     balanced: bool = False,
+    logit: bool = False,
+    **pysr_kwargs,
 ) -> PySRRegressor:
     """Fit one symbolic expression against the simplex-coded action.
 
@@ -34,7 +33,7 @@ def fit_sr(
 
     Turn it on only when the argmax is the product and the probabilities are not.
     """
-    exclude_cols = {"agent", "action"}
+    exclude_cols = {"agent", "action", "weight"}
     feat_cols = [c for c in df_ag.columns if c not in exclude_cols]
     X = df_ag[feat_cols].astype(np.float32)
     # y = (2.0 * df_ag["action"].astype(np.float32) - 1.0).to_numpy()
@@ -42,23 +41,29 @@ def fit_sr(
     simplex_code = label_codes or SimplexCode(T=2) # Assuming binary actions; adjust T if more actions
     y = simplex_code.encode(yi)
 
+    if logit:
+        y = np.asarray(simplex_code.to_unit(y))
+
     if balanced:
         classes, counts = np.unique(yi, return_counts=True)
         class_weight = {c: len(yi) / (len(classes) * n) for c, n in zip(classes, counts)}
         weights = np.array([class_weight[c] for c in yi], dtype=np.float32)
     else:
-        weights = None
+        weights = df_ag["weight"].to_numpy(np.float32) if "weight" in df_ag else None
+    if weights is not None and y.ndim == 2 and y.shape[1] > 1:
+        weights = np.repeat(weights[:, None], y.shape[1], axis=1)  # PySR wants one weight per output
 
     model = PySRRegressor(
         niterations=n_iterations,
         populations=n_populations,
-        binary_operators=["+", "*", "/", "-", "^"],
+        binary_operators=["+", "*", "/", "-"],
         unary_operators=["exp"],
-        constraints={"^": (-1, 1), "exp": 3},
-        # elementwise_loss="LogitMarginLoss()",
+        constraints={"exp": 3},
+        **({"elementwise_loss": LOGIT_LOSS if weights is None else LOGIT_LOSS_WEIGHTED} if logit else {}),
         temp_equation_file=output_directory is None,
-        turbo=True,
+        turbo=False,
         output_directory=output_directory,
+        **pysr_kwargs,
     )
     model.fit(X, y, weights=weights)
     return model
